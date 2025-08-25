@@ -1,0 +1,34 @@
+board: esp32-c6-devkitc-1
+variant: esp32c6
+logger_hardware_uart: USB_SERIAL_JTAG
+logger_baud_rate: 0
+
+uart_rx_pin: GPIO17
+uart_tx_pin: GPIO16
+uart_baud_rate: 9600
+
+i2c_sda_pin: GPIO22
+i2c_scl_pin: GPIO23
+i2c_frequency: 100kHz
+
+led_pin: GPIO2
+wifi_enable_pin: GPIO3
+wifi_ant_config_pin: GPIO14
+pms_enable_pin: GPIO21
+setup_button_pin: GPIO20
+
+pms_sensor_type: PMSX003
+pms_power_cycle_delay: 200ms
+
+bme280_address: 0x76
+bme280_iir_filter: 2x
+bme280_update_interval: 5s
+
+pm_update_interval: 1s
+pm_stable_window: 60
+
+status_led_interval: 250ms
+
+setup_button_mode: INPUT_PULLDOWN
+setup_button_inverted: false
+setup_button_delayed_on: 5s

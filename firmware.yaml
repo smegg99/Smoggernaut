@@ -1,0 +1,231 @@
+substitutions: !include config.yaml
+
+esphome:
+  name: smoggrnaut-v1
+  friendly_name: Smoggrnaut V1
+  on_boot:
+    priority: 200
+    then:
+      - output.turn_off: wifi_enable_out
+      - output.turn_on: wifi_ant_config_out
+      - output.turn_off: pms_enable_out
+      - delay: ${pms_power_cycle_delay}
+      - output.turn_on: pms_enable_out
+      - script.execute: led_update
+
+esp32:
+  board: ${board}
+  variant: ${variant}
+  framework:
+    type: esp-idf
+
+api:
+
+logger:
+  level: DEBUG
+  hardware_uart: ${logger_hardware_uart}
+  baud_rate: ${logger_baud_rate}
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  power_save_mode: none
+  reboot_timeout: 0s
+  ap:
+    ssid: !secret ap_ssid
+    password: !secret ap_password
+    ap_timeout: 200s
+
+captive_portal:
+
+web_server:
+
+uart:
+  id: pms_uart
+  rx_pin: ${uart_rx_pin}
+  tx_pin: ${uart_tx_pin}
+  baud_rate: ${uart_baud_rate}
+
+i2c:
+  sda: ${i2c_sda_pin}
+  scl: ${i2c_scl_pin}
+  frequency: ${i2c_frequency}
+  scan: true
+
+output:
+  - platform: gpio
+    id: led_out
+    pin: ${led_pin}
+  - platform: gpio
+    id: wifi_enable_out
+    pin: ${wifi_enable_pin}
+  - platform: gpio
+    id: wifi_ant_config_out
+    pin: ${wifi_ant_config_pin}
+  - platform: gpio
+    id: pms_enable_out
+    pin: ${pms_enable_pin}
+
+switch:
+  - platform: template
+    id: led_standby_enabled
+    name: "LED in Standby"
+    restore_mode: RESTORE_DEFAULT_ON
+    optimistic: true
+    turn_on_action: { script.execute: led_update }
+    turn_off_action: { script.execute: led_update }
+
+binary_sensor:
+  - platform: gpio
+    id: setup_button
+    name: "Setup Button"
+    pin:
+      number: ${setup_button_pin}
+      mode: ${setup_button_mode}
+      inverted: ${setup_button_inverted}
+    filters:
+      - delayed_on_off: 50ms
+    on_multi_click:
+      - timing:
+          - ON for 50ms to 500ms
+          - OFF for at least 200ms
+        then:
+          - logger.log: "Short press - forcing fallback AP"
+          - wifi.disable:
+          - wifi.configure:
+              ssid: "__force_ap__"
+              password: ""
+              save: false
+              timeout: 2000ms
+          - wifi.enable:
+      - timing:
+          - ON for at least ${setup_button_delayed_on}
+        then:
+          - logger.log: "Long hold - Wi-Fi factory reset"
+          - button.press: wifi_factory_reset
+
+button:
+  - platform: factory_reset
+    id: wifi_factory_reset
+    name: "Wi-Fi Factory Reset"
+    internal: true
+
+
+globals:
+  - id: led_blink_state
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+interval:
+  - interval: ${status_led_interval}
+    then:
+      - script.execute: led_update
+
+script:
+  - id: led_on
+    then: { output.turn_on: led_out }
+
+  - id: led_off
+    then: { output.turn_off: led_out }
+
+  - id: led_update
+    then:
+      - if:
+          condition: wifi.connected
+          then:
+            - if:
+                condition: { switch.is_on: led_standby_enabled }
+                then: { script.execute: led_on }
+                else: { script.execute: led_off }
+          else:
+            - lambda: |-
+                id(led_blink_state) = !id(led_blink_state);
+            - if:
+                condition:
+                  lambda: 'return id(led_blink_state);'
+                then: { script.execute: led_on }
+                else: { script.execute: led_off }
+
+sensor:
+  - platform: pmsx003
+    uart_id: pms_uart
+    type: ${pms_sensor_type}
+    pm_1_0:
+      id: pm1_0_raw
+      name: "PM1.0 Raw"
+      device_class: pm1
+      state_class: measurement
+      unit_of_measurement: "µg/m³"
+    pm_2_5:
+      id: pm2_5_raw
+      name: "PM2.5 Raw"
+      device_class: pm25
+      state_class: measurement
+      unit_of_measurement: "µg/m³"
+    pm_10_0:
+      id: pm10_0_raw
+      name: "PM10 Raw"
+      device_class: pm10
+      state_class: measurement
+      unit_of_measurement: "µg/m³"
+
+  - platform: template
+    id: pm1_0_stable
+    name: "PM1.0 Stable"
+    device_class: pm1
+    state_class: measurement
+    unit_of_measurement: "µg/m³"
+    accuracy_decimals: 1
+    update_interval: ${pm_update_interval}
+    lambda: |-
+      return id(pm1_0_raw).state;
+    filters:
+      - sliding_window_moving_average:
+          window_size: ${pm_stable_window}
+          send_every: 1
+
+  - platform: template
+    id: pm2_5_stable
+    name: "PM2.5 Stable"
+    device_class: pm25
+    state_class: measurement
+    unit_of_measurement: "µg/m³"
+    accuracy_decimals: 1
+    update_interval: ${pm_update_interval}
+    lambda: |-
+      return id(pm2_5_raw).state;
+    filters:
+      - sliding_window_moving_average:
+          window_size: ${pm_stable_window}
+          send_every: 1
+
+  - platform: template
+    id: pm10_0_stable
+    name: "PM10 Stable"
+    device_class: pm10
+    state_class: measurement
+    unit_of_measurement: "µg/m³"
+    accuracy_decimals: 1
+    update_interval: ${pm_update_interval}
+    lambda: |-
+      return id(pm10_0_raw).state;
+    filters:
+      - sliding_window_moving_average:
+          window_size: ${pm_stable_window}
+          send_every: 1
+
+  - platform: bme280_i2c
+    address: ${bme280_address}
+    iir_filter: ${bme280_iir_filter}
+    update_interval: ${bme280_update_interval}
+    temperature: { id: t_air, name: "Temperature" }
+    pressure:    { id: p_air, name: "Pressure" }
+    humidity:    { id: rh_air, name: "Relative Humidity" }
+
+  - platform: absolute_humidity
+    name: "Absolute Humidity"
+    temperature: t_air
+    humidity: rh_air
